@@ -3,7 +3,7 @@ import express from "express";
 import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import Anthropic from "@anthropic-ai/sdk";
+import * as llm from "./llm.js";
 import * as db from "./db.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -12,9 +12,6 @@ app.use(express.json({ limit: "100kb" }));
 // Локально раздаём public/ сами; на Vercel эти файлы отдаёт CDN.
 app.use(express.static(path.join(here, "public")));
 
-// Клиент берёт ключ из ANTHROPIC_API_KEY (или из профиля `ant auth login`).
-const client = new Anthropic();
-const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
 const STORE_NAME = process.env.STORE_NAME || "Арзан";
 const MAX_HISTORY_MESSAGES = 60;
 const MAX_TOOL_ROUNDS = 8;
@@ -87,8 +84,8 @@ app.post("/api/checkout", route(async (_req, res, sid) => {
 }));
 
 // ---------- ИИ-консультант ----------
-// Системный промпт и набор инструментов не меняются между запросами:
-// так работает кэширование промпта, а история диалога только дописывается.
+// Системный промпт и набор инструментов не меняются между запросами,
+// а история диалога только дописывается: так провайдеры моделей могут кэшировать промпт.
 const CATEGORIES = ["Смартфоны", "Аудио", "Ноутбуки", "Планшеты", "Гаджеты", "Аксессуары"];
 
 const SYSTEM = `Ты — дружелюбный ИИ-консультант интернет-магазина электроники «${STORE_NAME}».
@@ -109,34 +106,38 @@ const SYSTEM = `Ты — дружелюбный ИИ-консультант ин
 
 const TOOLS = [
   {
-    name: "search_products",
-    description:
-      "Ищет товары в каталоге магазина. Возвращает id, название, категорию, цену, рейтинг, наличие и описание. Пустая строка или 0 в параметре означает, что этот фильтр не применяется. Чтобы увидеть весь каталог, вызови с пустыми фильтрами.",
-    strict: true,
-    input_schema: {
-      type: "object",
-      properties: {
-        query: { type: "string", description: "Слова для поиска по названию и описанию, например «шумоподавление»; пустая строка, чтобы не фильтровать" },
-        category: { type: "string", description: `Категория, например ${CATEGORIES.join(", ")}; пустая строка, чтобы не фильтровать` },
-        max_price: { type: "number", description: "Максимальная цена в рублях; 0, чтобы не ограничивать" },
+    type: "function",
+    function: {
+      name: "search_products",
+      description:
+        "Ищет товары в каталоге магазина. Возвращает id, название, категорию, цену, рейтинг, наличие и описание. Пустая строка или 0 в параметре означает, что этот фильтр не применяется. Чтобы увидеть весь каталог, вызови с пустыми фильтрами.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Слова для поиска по названию и описанию, например «шумоподавление»; пустая строка, чтобы не фильтровать" },
+          category: { type: "string", description: `Категория, например ${CATEGORIES.join(", ")}; пустая строка, чтобы не фильтровать` },
+          max_price: { type: "number", description: "Максимальная цена в рублях; 0, чтобы не ограничивать" },
+        },
+        required: ["query", "category", "max_price"],
+        additionalProperties: false,
       },
-      required: ["query", "category", "max_price"],
-      additionalProperties: false,
     },
   },
   {
-    name: "update_cart",
-    description:
-      "Меняет корзину покупателя: задаёт количество товара. quantity 0 удаляет товар. Вызывай, только когда покупатель попросил добавить, изменить или убрать товар. Возвращает новое содержимое корзины.",
-    strict: true,
-    input_schema: {
-      type: "object",
-      properties: {
-        product_id: { type: "string", description: "id товара из search_products, например p3" },
-        quantity: { type: "integer", description: "Новое количество этого товара в корзине (0, чтобы удалить)" },
+    type: "function",
+    function: {
+      name: "update_cart",
+      description:
+        "Меняет корзину покупателя: задаёт количество товара. quantity 0 удаляет товар. Вызывай, только когда покупатель попросил добавить, изменить или убрать товар. Возвращает новое содержимое корзины.",
+      parameters: {
+        type: "object",
+        properties: {
+          product_id: { type: "string", description: "id товара из search_products, например p3" },
+          quantity: { type: "integer", description: "Новое количество этого товара в корзине (0, чтобы удалить)" },
+        },
+        required: ["product_id", "quantity"],
+        additionalProperties: false,
       },
-      required: ["product_id", "quantity"],
-      additionalProperties: false,
     },
   },
 ];
@@ -171,58 +172,61 @@ async function cartSummary(sid) {
   return "Корзина: " + c.items.map((i) => `${i.name} (${i.id}) × ${i.qty}`).join("; ") + `; итого ${c.total} ₽`;
 }
 
+// История в старом формате (от прежней версии на API Anthropic) несовместима: начинаем заново.
+const isLegacyHistory = (messages) =>
+  messages.some((m) => m.role === "system" || (Array.isArray(m.content) && m.content.some((b) => b?.type)));
+
+function parseArgs(raw) {
+  try {
+    const v = typeof raw === "string" ? JSON.parse(raw || "{}") : raw;
+    return v && typeof v === "object" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 app.post("/api/chat", route(async (req, res, sid) => {
   const text = String(req.body?.message || "").trim().slice(0, 2000);
   if (!text) return res.status(400).json({ error: "Пустое сообщение" });
-  if (!process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN) {
-    return res.status(503).json({ sessionId: sid, error: "ИИ-консультант не настроен: на сервере не задан ключ API.", cart: await cartView(sid) });
+  if (!llm.llmConfigured) {
+    return res.status(503).json({ sessionId: sid, error: "ИИ-консультант не настроен: на сервере не задан OPENROUTER_API_KEY.", cart: await cartView(sid) });
   }
 
   // История хранится в Supabase и только дописывается. Слишком длинную начинаем заново.
   let messages = await db.getChatHistory(sid);
-  if (messages.length > MAX_HISTORY_MESSAGES) messages = [];
+  if (messages.length > MAX_HISTORY_MESSAGES || isLegacyHistory(messages)) messages = [];
   messages.push({ role: "user", content: `[${await cartSummary(sid)}]\n\n${text}` });
 
   try {
     let reply = "";
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const response = await client.beta.messages.create({
-        model: MODEL,
-        max_tokens: 16000,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default", // если модель откажет, запрос продолжит подходящая резервная модель
-        output_config: { effort: "low" }, // для чата быстрее и дешевле; повысьте, если ответы слабые
-        cache_control: { type: "ephemeral" },
-        system: SYSTEM,
+      const { message, finishReason } = await llm.chat({
+        messages: [{ role: "system", content: SYSTEM }, ...messages],
         tools: TOOLS,
-        messages,
       });
 
-      if (response.stop_reason === "refusal") {
-        // Ход, на который модель отказалась отвечать, в историю не сохраняем.
-        return res.json({
-          sessionId: sid,
-          reply: "Извините, с этим я помочь не могу. Давайте подберём что-нибудь из техники?",
-          cart: await cartView(sid),
-        });
+      const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+      // Сохраняем только поля, которые нужны для продолжения диалога.
+      messages.push({
+        role: "assistant",
+        content: message.content || "",
+        ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+      });
+      reply = (message.content || "").trim();
+
+      if (finishReason === "content_filter") {
+        reply = "Извините, с этим я помочь не могу. Давайте подберём что-нибудь из техники?";
+        break;
       }
+      if (!toolCalls.length) break;
 
-      // Добавляем ответ целиком, включая блоки размышлений: так требует API.
-      messages.push({ role: "assistant", content: response.content });
-      reply = response.content
-        .filter((b) => b.type === "text")
-        .map((b) => b.text)
-        .join("\n")
-        .trim();
-
-      if (response.stop_reason === "pause_turn") continue;
-      if (response.stop_reason !== "tool_use") break;
-
-      const results = [];
-      for (const b of response.content.filter((x) => x.type === "tool_use")) {
-        results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(await runTool(sid, b.name, b.input)) });
+      for (const call of toolCalls) {
+        const args = parseArgs(call.function?.arguments);
+        const result = args
+          ? await runTool(sid, call.function?.name, args)
+          : { error: "Не удалось разобрать аргументы вызова, повтори вызов с корректным JSON" };
+        messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
       }
-      messages.push({ role: "user", content: results });
 
       // Ходы закончились, а последнее сообщение — результаты инструментов: начинаем историю заново.
       if (round === MAX_TOOL_ROUNDS - 1) messages = [];
@@ -231,14 +235,11 @@ app.post("/api/chat", route(async (req, res, sid) => {
     res.json({ sessionId: sid, reply: reply || "Готово! Чем ещё помочь?", cart: await cartView(sid) });
   } catch (err) {
     let msg = "Консультант временно недоступен. Попробуйте ещё раз чуть позже.";
-    if (err instanceof Anthropic.AuthenticationError) {
-      console.error("Неверный ключ: проверьте ANTHROPIC_API_KEY");
-      msg = "ИИ-консультант не настроен: ключ API на сервере неверный.";
-    } else if (err instanceof Anthropic.RateLimitError) {
-      console.error("Превышен лимит запросов к Claude API");
-      msg = "Сейчас слишком много запросов. Попробуйте через минуту.";
-    } else if (err instanceof Anthropic.APIError) {
-      console.error(`Ошибка Claude API ${err.status}:`, err.message);
+    if (err instanceof llm.LLMError) {
+      console.error(`Ошибка OpenRouter ${err.status}:`, err.message);
+      if (err.status === 401) msg = "ИИ-консультант не настроен: ключ OpenRouter на сервере неверный.";
+      else if (err.status === 402) msg = "На счёте OpenRouter закончились кредиты. Пополните баланс.";
+      else if (err.status === 429) msg = "Сейчас слишком много запросов. Попробуйте через минуту.";
     } else {
       console.error(err);
     }
@@ -252,7 +253,7 @@ if (!process.env.VERCEL) {
   app.listen(PORT, () => {
     console.log(`${STORE_NAME}: http://localhost:${PORT}`);
     if (!db.dbConfigured) console.warn("Внимание: не заданы SUPABASE_URL и SUPABASE_SECRET_KEY.");
-    if (!process.env.ANTHROPIC_API_KEY) console.warn("Внимание: ANTHROPIC_API_KEY не задан, ИИ-чат отвечать не будет.");
+    if (!llm.llmConfigured) console.warn("Внимание: OPENROUTER_API_KEY не задан, ИИ-чат отвечать не будет.");
   });
 }
 
