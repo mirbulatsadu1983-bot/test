@@ -15,7 +15,7 @@ app.use(express.static(path.join(here, "public")));
 // Клиент берёт ключ из ANTHROPIC_API_KEY (или из профиля `ant auth login`).
 const client = new Anthropic();
 const MODEL = process.env.CLAUDE_MODEL || "claude-opus-5-5";
-const STORE_NAME = process.env.STORE_NAME || "ТехноМаркет";
+const STORE_NAME = process.env.STORE_NAME || "Арзан";
 const MAX_HISTORY_MESSAGES = 60;
 const MAX_TOOL_ROUNDS = 8;
 
