@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ТехноМаркет — магазин электроники</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="logo" href="/"><span class="logo-mark">⚡</span><span id="store-name">ТехноМаркет</span></a>
+      <input id="search" type="search" placeholder="Поиск по каталогу…" autocomplete="off" />
+      <button id="cart-btn" class="cart-btn" aria-label="Открыть корзину">
+        🛒 <span>Корзина</span> <b id="cart-count">0</b>
+      </button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <h1>Электроника с ИИ-консультантом</h1>
+        <p>Не знаете, что выбрать? Спросите консультанта в чате: он подберёт товар под ваш бюджет и сам положит его в корзину.</p>
+        <button class="btn primary" id="hero-chat">Спросить консультанта</button>
+      </div>
+      <div class="hero-art" aria-hidden="true">📱🎧💻⌚</div>
+    </section>
+
+    <nav id="categories" class="chips" aria-label="Категории"></nav>
+    <section id="grid" class="grid" aria-live="polite"></section>
+    <p id="empty" class="empty" hidden>Ничего не найдено. Попробуйте спросить консультанта.</p>
+  </main>
+
+  <footer class="footer wrap">Демо-магазин. Доставка 1–5 дней, бесплатно от 5 000 ₽ · Возврат 14 дней · Гарантия 1 год</footer>
+
+  <!-- Корзина -->
+  <div id="overlay" class="overlay" hidden></div>
+  <aside id="cart" class="drawer" aria-label="Корзина" aria-hidden="true">
+    <div class="drawer-head">
+      <h2>Корзина</h2>
+      <button class="icon-btn" id="cart-close" aria-label="Закрыть корзину">✕</button>
+    </div>
+    <div id="cart-items" class="cart-items"></div>
+    <div class="drawer-foot">
+      <div class="total"><span>Итого</span><b id="cart-total">0 ₽</b></div>
+      <button class="btn primary wide" id="checkout">Оформить заказ</button>
+    </div>
+  </aside>
+
+  <!-- Чат-виджет -->
+  <button id="chat-fab" class="chat-fab" aria-label="Открыть чат с ИИ-консультантом">
+    <span class="fab-icon">💬</span><span class="fab-text">ИИ-консультант</span>
+  </button>
+  <section id="chat" class="chat" aria-label="Чат с ИИ-консультантом" hidden>
+    <div class="chat-head">
+      <div class="chat-avatar">🤖</div>
+      <div>
+        <div class="chat-title">ИИ-консультант</div>
+        <div class="chat-status">Онлайн · отвечает за секунды</div>
+      </div>
+      <button class="icon-btn light" id="chat-close" aria-label="Свернуть чат">✕</button>
+    </div>
+    <div id="chat-log" class="chat-log" aria-live="polite"></div>
+    <div id="chat-suggest" class="chat-suggest">
+      <button>Нужны наушники до 15 000 ₽</button>
+      <button>Какой ноутбук для учёбы?</button>
+      <button>Сравни смартфоны</button>
+    </div>
+    <form id="chat-form" class="chat-form">
+      <input id="chat-input" type="text" placeholder="Напишите вопрос…" autocomplete="off" maxlength="2000" />
+      <button class="send" aria-label="Отправить">➤</button>
+    </form>
+  </section>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

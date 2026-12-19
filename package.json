@@ -1,0 +1,17 @@
+{
+  "name": "ai-electronics-shop",
+  "version": "1.0.0",
+  "description": "Интернет-магазин электроники с ИИ-консультантом в чат-виджете (Claude API)",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
+    "dotenv": "^16.4.5",
+    "express": "^5.3.0"
+  }
+}
