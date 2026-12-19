@@ -18,7 +18,7 @@ export class LLMError extends Error {
   }
 }
 
-export async function chat({ messages, tools, maxTokens = 2048 }) {
+export async function chat({ messages, tools, maxTokens = 1024 }) {
   const body = {
     // Несколько моделей: OpenRouter пробует их по порядку, если предыдущая вернула ошибку.
     ...(MODELS.length > 1 ? { models: MODELS } : { model: MODELS[0] }),
